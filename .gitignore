@@ -1,0 +1,79 @@
+# Python artifacts
+__pycache__/
+*.py[cod]
+*.egg-info/
+*.egg
+build/
+dist/
+*.so
+
+# Virtual environments and local tooling
+venv/
+.venv/
+env/
+.conda/
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Secrets and credentials
+.env*
+!/.env.example
+.streamlit/secrets.toml
+secrets.toml
+credentials/
+**/*credentials*
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa
+
+# Local data by default; allow only reviewed public assets below
+data/*
+!data/review_2005_2022/
+data/review_2005_2022/*
+!data/review_2005_2022/crop_production_india.csv
+!data/review_2005_2022/fertilizer_npk.csv
+!data/review_2005_2022/india_crop_production_district.csv
+!data/review_2005_2022/irrigation_coverage.csv
+!data/review_dataset_manifest.json
+!data/processed/
+data/processed/*
+!data/processed/test.csv
+
+# Only the runtime model artifacts are public
+models/*
+!models/model.json
+!models/preprocessor.pkl
+!models/feature_schema.json
+!models/model_metadata.json
+*.ubj
+*.joblib
+
+# Include the six source PDFs, not generated Chroma files
+knowledge_base/documents/*
+!knowledge_base/documents/README.txt
+!knowledge_base/documents/*.pdf
+vector_db/
+
+# Exclude the HTML portfolio page containing a contact address
+docs/index.html
+
+# Logs, caches, temporary files, and OS files
+logs/
+*.log
+*_cache.json
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.cache/
+.ipynb_checkpoints/
+*.tmp
+*.temp
+*.bak
+*~
+.DS_Store
+Thumbs.db
+desktop.ini

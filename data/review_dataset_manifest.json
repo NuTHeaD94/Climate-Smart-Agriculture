@@ -1,0 +1,46 @@
+{
+  "temporary_review_period": "2005-2022",
+  "year_mapping": "1997-2014 -> 2005-2022 (+8); all other year values unchanged",
+  "year_mapping_is_temporary": true,
+  "supported_crops": [
+    "RICE",
+    "JOWAR",
+    "MAIZE",
+    "WHEAT",
+    "URAD",
+    "MOONG(GREEN GRAM)",
+    "ONION",
+    "POTATO"
+  ],
+  "files": {
+    "crop_production_india.csv": {
+      "original_rows": 50000,
+      "review_rows": 50000,
+      "year_columns": [
+        "crop_year"
+      ]
+    },
+    "fertilizer_npk.csv": {
+      "original_rows": 30,
+      "review_rows": 30,
+      "year_columns": []
+    },
+    "india_crop_production_district.csv": {
+      "original_rows": 246091,
+      "review_rows": 246091,
+      "year_columns": [
+        "Crop_Year"
+      ],
+      "unchanged_year_values": {
+        "Crop_Year": {
+          "2015": 562
+        }
+      }
+    },
+    "irrigation_coverage.csv": {
+      "original_rows": 30,
+      "review_rows": 30,
+      "year_columns": []
+    }
+  }
+}

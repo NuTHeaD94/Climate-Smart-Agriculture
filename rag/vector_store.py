@@ -1,0 +1,120 @@
+"""Persistent ChromaDB storage for document chunks."""
+
+import hashlib
+from pathlib import Path
+from typing import Dict, List, Optional
+
+
+class ChromaVectorStore:
+    def __init__(self, path: Path, collection_name: str, embedder) -> None:
+        self.path = path
+        self.collection_name = collection_name
+        self.embedder = embedder
+        self._collection = None
+
+    def _get_collection(self):
+        if self._collection is None:
+            try:
+                import chromadb
+            except ImportError as exc:
+                raise RuntimeError("Vector storage requires the 'chromadb' package.") from exc
+            try:
+                self.path.mkdir(parents=True, exist_ok=True)
+                client = chromadb.PersistentClient(path=str(self.path))
+                self._collection = client.get_or_create_collection(
+                    name=self.collection_name,
+                    metadata={"hnsw:space": "cosine"},
+                )
+            except Exception as exc:
+                raise RuntimeError(f"Could not initialize ChromaDB: {exc}") from exc
+        return self._collection
+
+    @staticmethod
+    def _document_id(source: str, page: object, text: str) -> str:
+        value = f"{source}:{page}:{text}".encode("utf-8")
+        return hashlib.sha256(value).hexdigest()
+
+    def upsert_chunks(self, chunks: List[Dict[str, object]]) -> int:
+        if not chunks:
+            return 0
+        collection = self._get_collection()
+        texts = [str(chunk["text"]) for chunk in chunks]
+        ids = [
+            self._document_id(str(chunk["source"]), chunk["page"], text)
+            for chunk, text in zip(chunks, texts)
+        ]
+        existing = collection.get(ids=ids, include=[])
+        existing_ids = set(existing.get("ids", []))
+        new_items = [
+            (chunk, text, item_id)
+            for chunk, text, item_id in zip(chunks, texts, ids)
+            if item_id not in existing_ids
+        ]
+        if not new_items:
+            return 0
+        new_chunks, new_texts, new_ids = zip(*new_items)
+        collection.add(
+            ids=list(new_ids),
+            documents=list(new_texts),
+            embeddings=self.embedder.embed(list(new_texts)),
+            metadatas=[
+                {"source": str(chunk["source"]), "page": int(chunk["page"])}
+                for chunk in new_chunks
+            ],
+        )
+        return len(new_items)
+
+    def remove_sources(self, sources: List[str]) -> int:
+        """Remove all chunks belonging to the supplied document names."""
+        if not sources:
+            return 0
+        collection = self._get_collection()
+        existing = collection.get(
+            where={"source": {"$in": sources}},
+            include=[],
+        )
+        ids = existing.get("ids", [])
+        if ids:
+            collection.delete(ids=ids)
+        return len(ids)
+
+    def sources(self) -> List[str]:
+        """Return distinct document names currently indexed."""
+        metadata = self._get_collection().get(include=["metadatas"]).get(
+            "metadatas", []
+        )
+        return sorted(
+            {
+                str(item["source"])
+                for item in metadata
+                if item and item.get("source")
+            }
+        )
+
+    def query(self, question: str, limit: int = 4) -> List[Dict[str, object]]:
+        if not question.strip():
+            return []
+        collection = self._get_collection()
+        available = collection.count()
+        if available == 0:
+            return []
+        result = collection.query(
+            query_embeddings=self.embedder.embed([question]),
+            n_results=min(max(1, limit), available),
+            include=["documents", "metadatas", "distances"],
+        )
+        documents = result.get("documents", [[]])[0]
+        metadatas = result.get("metadatas", [[]])[0]
+        distances = result.get("distances", [[]])[0]
+        return [
+            {
+                "text": text,
+                "source": metadata.get("source", "unknown"),
+                "page": metadata.get("page"),
+                "distance": distance,
+            }
+            for text, metadata, distance in zip(documents, metadatas, distances)
+        ]
+
+    def count(self) -> int:
+        return int(self._get_collection().count())
