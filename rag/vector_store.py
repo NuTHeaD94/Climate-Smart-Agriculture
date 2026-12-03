@@ -7,6 +7,7 @@ import threading
 import time
 from typing import Dict, List, Optional
 
+from .memory_diagnostics import log_cgroup_memory
 from .safe_logging import log_exception_safely
 
 logger = logging.getLogger(__name__)
@@ -130,6 +131,7 @@ class ChromaVectorStore:
             return []
         query_embeddings = self.embedder.embed([question])
         started = time.perf_counter()
+        log_cgroup_memory("chroma_retrieval_before", 0.0)
         try:
             result = collection.query(
                 query_embeddings=query_embeddings,
@@ -143,6 +145,11 @@ class ChromaVectorStore:
                 exc,
             )
             raise
+        finally:
+            log_cgroup_memory(
+                "chroma_retrieval_after",
+                time.perf_counter() - started,
+            )
         documents = result.get("documents", [[]])[0]
         metadatas = result.get("metadatas", [[]])[0]
         distances = result.get("distances", [[]])[0]

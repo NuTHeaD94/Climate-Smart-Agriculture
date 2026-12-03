@@ -6,6 +6,7 @@ from pathlib import Path
 import time
 from typing import Any, Dict
 
+from .memory_diagnostics import log_cgroup_memory
 from .safe_logging import log_exception_safely
 
 logger = logging.getLogger(__name__)
@@ -34,11 +35,21 @@ class LLMClient:
             raise RuntimeError("LLM_API_KEY is not configured.")
         if not self.model:
             raise RuntimeError("LLM_MODEL is not configured.")
+        started = time.perf_counter()
+        log_cgroup_memory("groq_generation_before", 0.0)
         try:
             from openai import OpenAI
         except ImportError as exc:
+            log_exception_safely(
+                logger,
+                "OpenAI-compatible client is unavailable.",
+                exc,
+            )
+            log_cgroup_memory(
+                "groq_generation_after",
+                time.perf_counter() - started,
+            )
             raise RuntimeError("LLM generation requires the 'openai' package.") from exc
-        started = time.perf_counter()
         try:
             client = OpenAI(
                 api_key=self.api_key,
@@ -66,3 +77,8 @@ class LLMClient:
                 exc,
             )
             raise RuntimeError("LLM request failed.") from None
+        finally:
+            log_cgroup_memory(
+                "groq_generation_after",
+                time.perf_counter() - started,
+            )
