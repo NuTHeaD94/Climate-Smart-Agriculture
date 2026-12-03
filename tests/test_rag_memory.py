@@ -45,13 +45,13 @@ def test_memory_diagnostic_logs_unavailable_cgroup_fallback(
 
     with caplog.at_level(logging.INFO, logger="rag.memory_diagnostics"):
         metrics = memory_diagnostics.log_cgroup_memory(
-            "embedding_model_init_before",
+            "gemini_embedding_documents_before",
             0.125,
             tmp_path / "missing-cgroup",
         )
 
     assert metrics == {}
-    assert "phase=embedding_model_init_before" in caplog.text
+    assert "phase=gemini_embedding_documents_before" in caplog.text
     assert "elapsed_seconds=0.125" in caplog.text
     assert "cgroup_memory=unavailable" in caplog.text
 

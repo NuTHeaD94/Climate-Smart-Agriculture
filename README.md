@@ -70,7 +70,7 @@ Predictions are served through:
 - 🧠 **Full SHAP explainability** (waterfall + feature importance)
 - 📚 **AI Agricultural Assistant** grounded in local PDFs with page citations
 
-The optional RAG assistant uses local Sentence Transformers embeddings and
+The optional RAG assistant uses Google's Gemini Embedding 2 API with
 persistent ChromaDB storage. It can explain retrieved agricultural guidance
 alongside verified ML prediction context without replacing the XGBoost model.
 See the [RAG setup guide](docs/RAG_SETUP_GUIDE.md) for complete instructions.
@@ -306,15 +306,15 @@ python -m venv .venv
 pip install -r requirements.txt
 pip install -e .
 
-# Optional: create a local environment file and add your own LLM_API_KEY
+# Optional: create a local environment file and add your LLM_API_KEY and GEMINI_API_KEY
 # Windows PowerShell: Copy-Item .env.example .env
 # macOS/Linux: cp .env.example .env
 ```
 
 The four model artifacts and review CSVs are included; **do not retrain** for a
-normal run. Set `LLM_API_KEY` in your local `.env` only if you want to use the
-RAG answer-generation feature. Rebuild the local ChromaDB index from the six
-included PDFs with:
+normal run. The API requires `GEMINI_API_KEY` at startup for RAG embeddings;
+set `LLM_API_KEY` as well to enable answer generation. Regenerate the ChromaDB
+embeddings with:
 
 ```bash
 python scripts/ingest_documents.py
@@ -382,13 +382,15 @@ do not claim a license until the rightsholder and terms have been verified.
 2. Set **Build Command** to:
 
    ```bash
-   pip install -r requirements.txt && python scripts/ingest_documents.py && python -c 'import os; from pathlib import Path; import chromadb; root=Path.cwd(); pdfs={p.name for p in (root/"knowledge_base"/"documents").glob("*.pdf")}; client=chromadb.PersistentClient(path=str(root/"vector_db")); collection=client.get_collection(name=os.getenv("CHROMA_COLLECTION","agriculture_knowledge")); records=collection.get(include=["metadatas"]).get("metadatas") or []; sources={str(item["source"]) for item in records if item and item.get("source")}; count=collection.count(); assert len(pdfs)==6 and sources==pdfs and count>0, f"RAG index check failed: {len(sources)}/{len(pdfs)} PDFs, {count} chunks"; print(f"Verified {count} chunks from {len(sources)} PDFs")'
+   pip install -r requirements.txt && python scripts/ingest_documents.py && python -c 'import os; from pathlib import Path; import chromadb; root=Path.cwd(); pdfs={p.name for p in (root/"knowledge_base"/"documents").glob("*.pdf")}; client=chromadb.PersistentClient(path=str(root/"vector_db")); collection=client.get_collection(name=os.getenv("CHROMA_COLLECTION","agriculture_knowledge")); records=collection.get(include=["metadatas"]).get("metadatas") or []; sources={str(item["source"]) for item in records if item and item.get("source")}; count=collection.count(); assert len(pdfs)==6 and sources==pdfs and count==35, f"RAG index check failed: {len(sources)}/{len(pdfs)} PDFs, {count} chunks"; print(f"Verified {count} chunks from {len(sources)} PDFs")'
    ```
 
-   The ingestion script reads the PDFs and creates `vector_db/`. The final
-   check opens that generated collection from the same project-root path used
-   by FastAPI and fails the build unless all six PDF sources and nonzero chunks
-   are present. Ingestion is not automatic at API startup.
+   The ingestion script updates embeddings for existing chunks without
+   changing their IDs, text, or metadata. If `vector_db/` is empty, it builds
+   the index from the six PDFs. The final check opens that generated collection
+   from the same project-root path used by FastAPI and fails unless all six PDF
+   sources and the expected 35 chunks are present. Ingestion is not automatic
+   at API startup.
 3. Set **Start Command** to:
 
    ```bash
@@ -404,19 +406,20 @@ do not claim a license until the rightsholder and terms have been verified.
    | `LLM_BASE_URL` | `https://api.groq.com/openai/v1` |
    | `LLM_MODEL` | `openai/gpt-oss-20b` |
    | `LLM_TIMEOUT_SECONDS` | `30` |
-   | `EMBEDDING_MODEL` | `sentence-transformers/all-MiniLM-L6-v2` |
+   | `GEMINI_API_KEY` | Gemini Developer API key; add only in Render's secret environment settings |
+   | `GEMINI_EMBEDDING_MODEL` | `gemini-embedding-2` |
+   | `GEMINI_EMBEDDING_DIMENSIONS` | `384` |
    | `CHROMA_COLLECTION` | `agriculture_knowledge` |
-   | `HF_HOME` | `.cache/huggingface` |
 
 Render makes configured environment variables available at build time and
-runtime. Keep `HF_HOME` under the project root so the model fetched during
-ingestion is available to the API's lazy query embedder from the same build
-artifact. FastAPI changes its working directory to the project root before
-handling requests. This follows Hugging Face's [`HF_HOME` cache setting](https://huggingface.co/docs/huggingface_hub/main/en/package_reference/environment_variables).
-The local model cache is about 87 MiB; the model's main weights are about
-91 MB ([model files](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/tree/main)).
-The generated index for the included PDFs is small (35 chunks in the current
-repository).
+runtime. `GEMINI_API_KEY` is required in both environments because the build
+script regenerates embeddings for an existing index or creates them from the
+PDFs on a clean build. Existing records keep their IDs, text, and metadata;
+only their embeddings are updated. The 384-dimensional Gemini vectors match
+the existing Chroma collection dimension, and runtime queries use the same
+model and dimension configuration. The API fails clearly at startup if
+`GEMINI_API_KEY` is missing. RAG no longer loads Sentence Transformers or
+PyTorch.
 
 Render's default Hobby build pipeline provides 2 CPUs and 8 GB RAM, so building
 this small corpus is reasonable ([pipeline specs](https://render.com/docs/build-pipeline#pipeline-tiers)).

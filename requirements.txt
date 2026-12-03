@@ -14,7 +14,8 @@ requests>=2.32
 seaborn>=0.13
 pypdf>=5.0
 chromadb>=0.5
-sentence-transformers>=3.0
+google-genai>=2.33.0,<3.0.0; python_version < "3.11"
+google-genai>=3.7.0,<4.0.0; python_version >= "3.11"
 openai>=1.50
 python-dotenv>=1.0
 pytest>=8.0

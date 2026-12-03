@@ -11,7 +11,6 @@ import openai
 import pytest
 
 from api import main as api_main
-from rag.embeddings import LocalEmbedder
 from rag.llm_client import LLMClient
 from rag.vector_store import ChromaVectorStore
 
@@ -255,32 +254,6 @@ def test_rag_chat_maps_provider_runtime_error_to_503(monkeypatch, caplog):
     assert "provider-secret" not in caplog.text
     assert recovered_response.status_code == 200
     assert recovered_response.json()["answer"] == "Recovered"
-
-
-def test_embedder_lazy_model_initialization_is_thread_safe(monkeypatch):
-    constructor_calls = []
-
-    class FakeModel:
-        def encode(self, texts, **kwargs):
-            return [[1.0] for _ in texts]
-
-    def create_model(name):
-        constructor_calls.append(name)
-        time.sleep(0.02)
-        return FakeModel()
-
-    monkeypatch.setitem(
-        sys.modules,
-        "sentence_transformers",
-        SimpleNamespace(SentenceTransformer=create_model),
-    )
-    embedder = LocalEmbedder("test-model")
-
-    with ThreadPoolExecutor(max_workers=8) as executor:
-        models = list(executor.map(lambda _: embedder._get_model(), range(16)))
-
-    assert constructor_calls == ["test-model"]
-    assert all(model is models[0] for model in models)
 
 
 def test_chroma_collection_initialization_is_thread_safe(monkeypatch, tmp_path):

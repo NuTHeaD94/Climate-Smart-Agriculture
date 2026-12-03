@@ -5,7 +5,7 @@ import logging
 from pathlib import Path
 import threading
 import time
-from typing import Dict, List, Optional
+from typing import Dict, List
 
 from .memory_diagnostics import log_cgroup_memory
 from .safe_logging import log_exception_safely
@@ -87,6 +87,46 @@ class ChromaVectorStore:
         )
         return len(new_items)
 
+    def reembed_existing(self) -> int:
+        """Replace only stored vectors, preserving chunk IDs, text, and metadata."""
+        collection = self._get_collection()
+        try:
+            records = collection.get(include=["documents"])
+        except Exception as exc:
+            log_exception_safely(
+                logger,
+                "Could not read the existing ChromaDB chunks.",
+                exc,
+            )
+            raise RuntimeError(
+                "Could not read the existing ChromaDB chunks."
+            ) from None
+        ids = records.get("ids", [])
+        if not ids:
+            return 0
+
+        documents = records.get("documents") or []
+        if len(documents) != len(ids):
+            raise RuntimeError("ChromaDB returned incomplete document records.")
+
+        embeddings = self.embedder.embed([str(document) for document in documents])
+        if len(embeddings) != len(ids):
+            raise RuntimeError("The embedding provider returned an invalid result.")
+        try:
+            collection.update(ids=ids, embeddings=embeddings)
+        except Exception as exc:
+            log_exception_safely(
+                logger,
+                "Could not replace the ChromaDB embeddings.",
+                exc,
+            )
+            raise RuntimeError(
+                "Could not replace the ChromaDB embeddings."
+            ) from None
+
+        logger.info("Regenerated embeddings for %d existing chunk(s).", len(ids))
+        return len(ids)
+
     def remove_sources(self, sources: List[str]) -> int:
         """Remove all chunks belonging to the supplied document names."""
         if not sources:
@@ -129,7 +169,7 @@ class ChromaVectorStore:
             raise
         if available == 0:
             return []
-        query_embeddings = self.embedder.embed([question])
+        query_embeddings = self.embedder.embed_query([question])
         started = time.perf_counter()
         log_cgroup_memory("chroma_retrieval_before", 0.0)
         try:

@@ -56,7 +56,8 @@ python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 ```
 
-The first embedding run downloads the configured Sentence Transformers model.
+Embeddings are generated through Google's Gemini Embedding 2 API; no local
+Sentence Transformers model download is required.
 
 ## 5. Configure environment variables
 
@@ -65,10 +66,12 @@ Copy-Item .env.example .env
  notepad .env
 ```
 
-Set `LLM_API_KEY`, `LLM_BASE_URL`, and `LLM_MODEL` for an
-OpenAI-compatible provider. Leave `LLM_BASE_URL` empty for the default OpenAI
-endpoint. `EMBEDDING_MODEL` controls the local embedding model, and
-`CHROMA_COLLECTION` names the persistent collection. Never commit `.env`.
+Set `GEMINI_API_KEY` for the Gemini Developer API (FastAPI startup requires
+it) and set `LLM_API_KEY`,
+`LLM_BASE_URL`, and `LLM_MODEL` for the Groq-compatible generation endpoint.
+`GEMINI_EMBEDDING_MODEL` and `GEMINI_EMBEDDING_DIMENSIONS` configure both
+document and query embeddings; `CHROMA_COLLECTION` names the persistent
+collection. Never commit `.env`.
 
 ## 6. Prepare the existing dataset and model
 
@@ -108,8 +111,10 @@ are ingested. Keep private documents out of Git.
 python scripts\ingest_documents.py
 ```
 
-The command reports processed documents and newly added chunks. Unchanged
-chunks are identified by a deterministic hash and are not added again.
+Set `GEMINI_API_KEY` before running the command. Existing chunks have only
+their embeddings regenerated; their IDs, text, and metadata are preserved.
+When the collection is empty, the PDFs are ingested using the same Gemini
+model and dimension settings used for chat queries.
 
 ## 10. Verify ChromaDB
 

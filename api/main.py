@@ -373,6 +373,9 @@ def _load_artifacts() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    logger.info("Initializing RAG embedding client...")
+    _get_rag_pipeline()
+    logger.info("RAG embedding client ready.")
     logger.info("Loading model artifacts...")
     _load_artifacts()
     if state.is_ready():

@@ -6,7 +6,7 @@ import time
 from typing import Any, Dict, Optional
 
 from .document_loader import load_pdf
-from .embeddings import LocalEmbedder
+from .embeddings import GeminiEmbedder
 from .llm_client import LLMClient
 from .prompts import build_prompt
 from .retriever import Retriever
@@ -21,13 +21,10 @@ class RAGPipeline:
     def __init__(self, project_root: Path) -> None:
         import os
 
-        model_name = os.getenv(
-            "EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2"
-        )
         store = ChromaVectorStore(
             project_root / "vector_db",
             os.getenv("CHROMA_COLLECTION", "agriculture_knowledge"),
-            LocalEmbedder(model_name),
+            GeminiEmbedder(),
         )
         self.store = store
         self.retriever = Retriever(store)
@@ -55,6 +52,32 @@ class RAGPipeline:
                 chunks_added += self.store.upsert_chunks(chunks)
                 processed += 1
         return {"documents_processed": processed, "chunks_added": chunks_added}
+
+    def rebuild_embeddings(self, directory: Path) -> Dict[str, int]:
+        """Migrate stored chunks to Gemini vectors without changing their content."""
+        if not directory.exists():
+            raise FileNotFoundError(f"Knowledge directory not found: {directory}")
+        files = sorted(directory.glob("*.pdf"))
+        if not files:
+            raise FileNotFoundError(f"No PDF documents found in {directory}")
+
+        if self.store.count() == 0:
+            return self.ingest_directory(directory)
+
+        expected_sources = {path.name for path in files}
+        indexed_sources = set(self.store.sources())
+        if indexed_sources != expected_sources:
+            raise RuntimeError(
+                "The existing ChromaDB sources do not match the PDF directory; "
+                "refusing to rebuild a partial RAG index."
+            )
+
+        chunks_reembedded = self.store.reembed_existing()
+        return {
+            "documents_processed": len(files),
+            "chunks_added": 0,
+            "chunks_reembedded": chunks_reembedded,
+        }
 
     def chat(
         self,
