@@ -25,10 +25,14 @@ import json
 import logging
 import os
 import sys
+import threading
+import time
 import warnings
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+from starlette.concurrency import run_in_threadpool
 
 PROJECT_ROOT: Path = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
@@ -43,6 +47,7 @@ from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
 from src.components.crop_policy import SUPPORTED_CROPS
+from rag.safe_logging import log_exception_safely
 
 try:
     from dotenv import load_dotenv
@@ -272,6 +277,8 @@ class ModelState:
 
 state = ModelState()
 _rag_pipeline: Optional[Any] = None
+_rag_chat_semaphore = threading.BoundedSemaphore(1)
+_rag_operation_lock = threading.Lock()
 
 
 def _get_rag_pipeline():
@@ -281,6 +288,28 @@ def _get_rag_pipeline():
 
         _rag_pipeline = RAGPipeline(PROJECT_ROOT)
     return _rag_pipeline
+
+
+def _run_rag_health() -> int:
+    with _rag_operation_lock:
+        return _get_rag_pipeline().count()
+
+
+def _run_rag_ingestion() -> Dict[str, int]:
+    with _rag_operation_lock:
+        return _get_rag_pipeline().ingest_directory(
+            PROJECT_ROOT / "knowledge_base" / "documents"
+        )
+
+
+def _run_rag_chat(request: RAGChatRequest) -> Dict[str, object]:
+    with _rag_operation_lock:
+        return _get_rag_pipeline().chat(
+            request.question.strip(),
+            prediction_context=request.prediction_context,
+            conversation_history=request.conversation_history,
+            limit=request.top_k,
+        )
 
 
 def _load_artifacts() -> None:
@@ -466,11 +495,14 @@ async def health_check() -> HealthResponse:
 async def rag_health() -> RAGHealthResponse:
     """Report whether the persistent agricultural knowledge base is available."""
     try:
-        chunks = _get_rag_pipeline().count()
+        chunks = await run_in_threadpool(_run_rag_health)
         return RAGHealthResponse(status="healthy", chunks=chunks)
     except Exception as exc:
-        logger.warning("RAG health check failed: %s", exc)
-        return RAGHealthResponse(status="unavailable", detail=str(exc))
+        log_exception_safely(logger, "RAG health check failed.", exc)
+        return RAGHealthResponse(
+            status="unavailable",
+            detail="RAG knowledge base unavailable.",
+        )
 
 
 @app.post(
@@ -481,14 +513,16 @@ async def rag_health() -> RAGHealthResponse:
 async def rag_ingest() -> RAGIngestResponse:
     """Ingest PDFs already placed in knowledge_base/documents."""
     try:
-        result = _get_rag_pipeline().ingest_directory(
-            PROJECT_ROOT / "knowledge_base" / "documents"
-        )
+        result = await run_in_threadpool(_run_rag_ingestion)
         return RAGIngestResponse(**result)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except RuntimeError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+        log_exception_safely(logger, "RAG ingestion failed.", exc)
+        raise HTTPException(status_code=503, detail="RAG ingestion failed.") from None
+    except Exception as exc:
+        log_exception_safely(logger, "Unexpected RAG ingestion failure.", exc)
+        raise HTTPException(status_code=500, detail="RAG ingestion failed.") from None
 
 
 @app.post(
@@ -500,12 +534,19 @@ async def rag_chat(request: RAGChatRequest) -> RAGChatResponse:
     """Answer an agricultural question using retrieved documents and optional ML context."""
     if not request.question.strip():
         raise HTTPException(status_code=422, detail="Question must not be empty.")
+    if not _rag_chat_semaphore.acquire(blocking=False):
+        logger.warning("RAG chat rejected because the concurrency limit is reached.")
+        raise HTTPException(
+            status_code=503,
+            detail="RAG assistant is busy. Please retry shortly.",
+            headers={"Retry-After": "5"},
+        )
+
+    started = time.perf_counter()
     try:
-        result = _get_rag_pipeline().chat(
-            request.question.strip(),
-            prediction_context=request.prediction_context,
-            conversation_history=request.conversation_history,
-            limit=request.top_k,
+        result = await run_in_threadpool(
+            _run_rag_chat,
+            request,
         )
         return RAGChatResponse(
             answer=str(result["answer"]),
@@ -513,9 +554,31 @@ async def rag_chat(request: RAGChatRequest) -> RAGChatResponse:
             retrieved_chunks=len(result["sources"]),
         )
     except ValueError as exc:
+        logger.warning("RAG chat rejected invalid input.")
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except RuntimeError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+        log_exception_safely(
+            logger,
+            f"RAG chat failed after {time.perf_counter() - started:.2f}s.",
+            exc,
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="RAG processing failed. Please retry.",
+        ) from None
+    except Exception as exc:
+        log_exception_safely(
+            logger,
+            f"Unexpected RAG chat failure after {time.perf_counter() - started:.2f}s.",
+            exc,
+        )
+        raise HTTPException(
+            status_code=500,
+            detail="RAG processing failed.",
+        ) from None
+    finally:
+        _rag_chat_semaphore.release()
+        logger.info("RAG request completed in %.2fs.", time.perf_counter() - started)
 
 
 # ---------------------------------------------------------------------------

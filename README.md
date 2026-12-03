@@ -382,12 +382,13 @@ do not claim a license until the rightsholder and terms have been verified.
 2. Set **Build Command** to:
 
    ```bash
-   pip install -r requirements.txt && python scripts/ingest_documents.py
+   pip install -r requirements.txt && python scripts/ingest_documents.py && python -c 'import os; from pathlib import Path; import chromadb; root=Path.cwd(); pdfs={p.name for p in (root/"knowledge_base"/"documents").glob("*.pdf")}; client=chromadb.PersistentClient(path=str(root/"vector_db")); collection=client.get_collection(name=os.getenv("CHROMA_COLLECTION","agriculture_knowledge")); records=collection.get(include=["metadatas"]).get("metadatas") or []; sources={str(item["source"]) for item in records if item and item.get("source")}; count=collection.count(); assert len(pdfs)==6 and sources==pdfs and count>0, f"RAG index check failed: {len(sources)}/{len(pdfs)} PDFs, {count} chunks"; print(f"Verified {count} chunks from {len(sources)} PDFs")'
    ```
 
-   The ingestion script reads the included PDFs and creates `vector_db/`.
-   Ingestion is not automatic at API startup. The embedding model download and
-   indexing can make the first build slow.
+   The ingestion script reads the PDFs and creates `vector_db/`. The final
+   check opens that generated collection from the same project-root path used
+   by FastAPI and fails the build unless all six PDF sources and nonzero chunks
+   are present. Ingestion is not automatic at API startup.
 3. Set **Start Command** to:
 
    ```bash
@@ -405,10 +406,26 @@ do not claim a license until the rightsholder and terms have been verified.
    | `LLM_TIMEOUT_SECONDS` | `30` |
    | `EMBEDDING_MODEL` | `sentence-transformers/all-MiniLM-L6-v2` |
    | `CHROMA_COLLECTION` | `agriculture_knowledge` |
+   | `HF_HOME` | `.cache/huggingface` |
 
-Free Render web services have an ephemeral filesystem. Do not rely on runtime
-changes to ChromaDB surviving restarts or redeploys; rebuild the index during
-deployment or use storage that supports persistence.
+Render makes configured environment variables available at build time and
+runtime. Keep `HF_HOME` under the project root so the model fetched during
+ingestion is available to the API's lazy query embedder from the same build
+artifact. FastAPI changes its working directory to the project root before
+handling requests. This follows Hugging Face's [`HF_HOME` cache setting](https://huggingface.co/docs/huggingface_hub/main/en/package_reference/environment_variables).
+The local model cache is about 87 MiB; the model's main weights are about
+91 MB ([model files](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/tree/main)).
+The generated index for the included PDFs is small (35 chunks in the current
+repository).
+
+Render's default Hobby build pipeline provides 2 CPUs and 8 GB RAM, so building
+this small corpus is reasonable ([pipeline specs](https://render.com/docs/build-pipeline#pipeline-tiers)).
+The Free web-service runtime is only 512 MB RAM and 0.1 CPU
+([Free-service limits](https://render.com/docs/free#free-web-services));
+loading PyTorch and the embedding model for a RAG question may be slow or
+exceed its memory. Verify a real chat request after deployment. Free services
+have ephemeral filesystems, so rebuild the index on every deploy; do not rely
+on runtime modifications surviving restarts or spin-downs.
 
 ### Streamlit Community Cloud: dashboard
 

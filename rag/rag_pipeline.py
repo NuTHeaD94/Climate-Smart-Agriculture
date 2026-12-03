@@ -10,6 +10,7 @@ from .embeddings import LocalEmbedder
 from .llm_client import LLMClient
 from .prompts import build_prompt
 from .retriever import Retriever
+from .safe_logging import log_exception_safely
 from .text_splitter import split_pages
 from .vector_store import ChromaVectorStore
 
@@ -72,13 +73,16 @@ class RAGPipeline:
         ]
         retrieval_query = " ".join(prior_user_questions[-2:] + [question])
         started = time.monotonic()
-        sources = self.retriever.retrieve(retrieval_query, limit=limit)
+        try:
+            sources = self.retriever.retrieve(retrieval_query, limit=limit)
+        except Exception as exc:
+            log_exception_safely(logger, "RAG retrieval failed.", exc)
+            raise
         retrieval_seconds = time.monotonic() - started
         logger.info(
-            "RAG retrieved %d chunks in %.2fs for %r",
+            "RAG retrieval returned %d chunk(s) in %.2fs.",
             len(sources),
             retrieval_seconds,
-            question[:120],
         )
         prompt = build_prompt(
             question,

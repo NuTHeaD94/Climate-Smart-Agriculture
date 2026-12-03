@@ -1,8 +1,15 @@
 """Persistent ChromaDB storage for document chunks."""
 
 import hashlib
+import logging
 from pathlib import Path
+import threading
+import time
 from typing import Dict, List, Optional
+
+from .safe_logging import log_exception_safely
+
+logger = logging.getLogger(__name__)
 
 
 class ChromaVectorStore:
@@ -11,22 +18,37 @@ class ChromaVectorStore:
         self.collection_name = collection_name
         self.embedder = embedder
         self._collection = None
+        self._collection_lock = threading.Lock()
 
     def _get_collection(self):
         if self._collection is None:
-            try:
-                import chromadb
-            except ImportError as exc:
-                raise RuntimeError("Vector storage requires the 'chromadb' package.") from exc
-            try:
-                self.path.mkdir(parents=True, exist_ok=True)
-                client = chromadb.PersistentClient(path=str(self.path))
-                self._collection = client.get_or_create_collection(
-                    name=self.collection_name,
-                    metadata={"hnsw:space": "cosine"},
-                )
-            except Exception as exc:
-                raise RuntimeError(f"Could not initialize ChromaDB: {exc}") from exc
+            with self._collection_lock:
+                if self._collection is None:
+                    try:
+                        import chromadb
+                    except ImportError as exc:
+                        log_exception_safely(
+                            logger,
+                            "ChromaDB is unavailable.",
+                            exc,
+                        )
+                        raise RuntimeError(
+                            "Vector storage requires the 'chromadb' package."
+                        ) from None
+                    try:
+                        self.path.mkdir(parents=True, exist_ok=True)
+                        client = chromadb.PersistentClient(path=str(self.path))
+                        self._collection = client.get_or_create_collection(
+                            name=self.collection_name,
+                            metadata={"hnsw:space": "cosine"},
+                        )
+                    except Exception as exc:
+                        log_exception_safely(
+                            logger,
+                            "Could not initialize ChromaDB.",
+                            exc,
+                        )
+                        raise RuntimeError("Could not initialize ChromaDB.") from None
         return self._collection
 
     @staticmethod
@@ -94,18 +116,41 @@ class ChromaVectorStore:
     def query(self, question: str, limit: int = 4) -> List[Dict[str, object]]:
         if not question.strip():
             return []
-        collection = self._get_collection()
-        available = collection.count()
+        try:
+            collection = self._get_collection()
+            available = collection.count()
+        except Exception as exc:
+            log_exception_safely(
+                logger,
+                "Failed to open or count the ChromaDB collection.",
+                exc,
+            )
+            raise
         if available == 0:
             return []
-        result = collection.query(
-            query_embeddings=self.embedder.embed([question]),
-            n_results=min(max(1, limit), available),
-            include=["documents", "metadatas", "distances"],
-        )
+        query_embeddings = self.embedder.embed([question])
+        started = time.perf_counter()
+        try:
+            result = collection.query(
+                query_embeddings=query_embeddings,
+                n_results=min(max(1, limit), available),
+                include=["documents", "metadatas", "distances"],
+            )
+        except Exception as exc:
+            log_exception_safely(
+                logger,
+                "ChromaDB similarity retrieval failed.",
+                exc,
+            )
+            raise
         documents = result.get("documents", [[]])[0]
         metadatas = result.get("metadatas", [[]])[0]
         distances = result.get("distances", [[]])[0]
+        logger.info(
+            "ChromaDB returned %d chunk(s) in %.2fs.",
+            len(documents),
+            time.perf_counter() - started,
+        )
         return [
             {
                 "text": text,
